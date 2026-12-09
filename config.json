@@ -1,0 +1,38 @@
+{
+  "site_title": "RealYield Radar — Zweryfikowane okazje DeFi & RWA",
+  "site_subtitle": "Codzienny, automatyczny filtr oddzielający realny zysk (Real Yield) od pustych obietnic inflacyjnych.",
+  "site_url": "https://twoj-login.github.io/real-yield-radar",
+  "filters": {
+    "min_tvl_usd": 10000000,
+    "min_apy_pct": 1.5,
+    "max_apy_pct": 35.0,
+    "min_base_share_ratio": 0.65,
+    "allowed_il_risk": ["no"],
+    "top_n": 25
+  },
+  "monetization": {
+    "telegram_channel_url": "https://t.me/TwojKanalRealYield",
+    "gumroad_product_url": "https://twojprofil.gumroad.com/l/real-yield-pro-csv",
+    "gumroad_cta_label": "Pobierz pełną bazę CSV + Checklistę Audytową ($9)",
+    "affiliate_tools": [
+      {
+        "name": "Portfel sprzętowy (Bezpieczeństwo)",
+        "description": "Zabezpiecz kapitał przed utratą kluczy na giełdach.",
+        "cta": "Sprawdź ofertę partnerską",
+        "url": "https://example.com/ref-hardware-wallet"
+      },
+      {
+        "name": "Kalkulator podatkowy krypto",
+        "description": "Automatyczne rozliczanie transakcji DeFi i stakingu do PIT.",
+        "cta": "Wypróbuj za darmo",
+        "url": "https://example.com/ref-tax-tool"
+      },
+      {
+        "name": "Konto maklerskie (ETF na obligacje USA)",
+        "description": "Alternatywa TradFi dla sUSDS — bez ryzyka smart kontraktu.",
+        "cta": "Otwórz konto",
+        "url": "https://example.com/ref-broker"
+      }
+    ]
+  }
+}
