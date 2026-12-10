@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "api/telegram.py": {
+      "includeFiles": "config.json",
+      "maxDuration": 30
+    }
+  }
+}
