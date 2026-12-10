@@ -25,6 +25,7 @@ HELP = (
     "/analysis TICKER — trend, levels and scenarios\n"
     "/decision TICKER — what to watch, when to wait and what changes the setup\n"
     "/setup stocks or /setup crypto — breakout watchlists\n"
+    "/hot stocks or /hot crypto — entry, exit and exposure checklist\n"
     "/sentiment — Fear & Greed, funding and BTC dominance\n"
     "/market — US and global ETFs, plus the VIX\n"
     "/stocks — US stock watchlist and trend filter\n"
@@ -203,7 +204,7 @@ def asset_analysis(raw_symbol, decision=False):
     symbol = CRYPTO.get(label, label)
     escaped = quote(symbol, safe="")
     source = f"https://finance.yahoo.com/quote/{escaped}/"
-    chart = public_data(f"https://query2.finance.yahoo.com/v8/finance/chart/{escaped}?range=2y&interval=1d")
+    chart = public_data(f"https://query2.finance.yahoo.com/v8/finance/chart/{escaped}?range=1y&interval=1d")
     try:
         result = chart["chart"]["result"][0]
         meta = result["meta"]
@@ -439,11 +440,11 @@ def scan_candidate(symbol):
         return None
 
 
-def setup_report(argument):
+def setup_report(argument, exposure=False):
     kind = argument.strip().lower()
     kind = {'akcje': 'stocks', 'krypto': 'crypto'}.get(kind, kind)
     if kind not in SETUP_UNIVERSES:
-        return "Usage: /setup stocks or /setup crypto."
+        return "Usage: /hot stocks or /hot crypto." if exposure else "Usage: /setup stocks or /setup crypto."
     with ThreadPoolExecutor(max_workers=7) as executor:
         scans = list(executor.map(scan_candidate, SETUP_UNIVERSES[kind]))
     available = [row for row in scans if row is not None]
@@ -465,6 +466,26 @@ def setup_report(argument):
             f"Before acting, check {'unlocks and liquidity' if kind == 'crypto' else 'earnings dates and valuation'}. /analysis {symbol}",
             "",
         ]
+    if exposure:
+        lines += [
+            "",
+            "EXECUTION CHECKLIST",
+            "Entry: wait for a close through resistance on confirmation volume, then see whether the retest holds.",
+            "Exit: the invalidation level is where the thesis fails. Recalculate reward/risk at the actual entry after fees and slippage.",
+            "Wait if the move is extended, a key event is imminent, or you cannot define the loss you can absorb.",
+        ]
+        if kind == "crypto":
+            lines += [
+                "Spot: direct exposure without futures funding or leverage liquidation. Price and custody risks remain.",
+                "Perpetuals: check funding, mark price, margin and liquidation. Skip leverage if liquidation could happen before invalidation or costs erase the planned edge.",
+                "CFTC: https://www.cftc.gov/LearnAndProtect/AdvisoriesAndArticles/understand_risks_of_virtual_currency.html",
+            ]
+        else:
+            lines += [
+                "Cash: pay the full price and account for earnings gaps.",
+                "Margin: include interest, margin requirements and forced-sale risk. Skip margin if forced liquidation could happen before invalidation or costs erase the planned edge.",
+                "SEC: https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-29",
+            ]
     lines.append("Source: https://finance.yahoo.com/markets/ · Daily data. The 2R target depends on the actual entry price.")
     return "\n".join(lines)
 
@@ -485,15 +506,15 @@ def response_text(command, argument=''):
             "and what would make you walk away. Each decision brief separates market facts "
             "from interpretation and shows the upside and downside at the quoted price when both can be measured.\n\n"
             "Try /decision NVDA for a stock or /decision BTC for crypto. "
-            "Use /setup stocks or /setup crypto to look for potential breakouts, or /morning for the wider market.\n\n"
+            "Use /hot stocks or /hot crypto to compare breakout plans and the risks of leverage, or /morning for the wider market.\n\n"
             "See all commands with /help."
         )
     if command == '/decision':
         if not argument.strip():
             return "Usage: /decision NVDA or /decision BTC."
         return asset_analysis(argument.strip(), decision=True)
-    if command == '/setup':
-        return setup_report(argument)
+    if command in ('/setup', '/hot'):
+        return setup_report(argument, exposure=command == '/hot')
     if command == '/poranek':
         return morning_report()
     if command == '/analiza':
