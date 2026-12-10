@@ -557,6 +557,46 @@ def response_text(command, argument=''):
     return "\n".join(lines + ["", "APY varies. Source: https://defillama.com/yields"])
 
 
+BOT_COMMANDS = [
+    ("start", "Open RealYield Radar and refresh the menu"),
+    ("decision", "Decision brief — add a ticker, e.g. NVDA or BTC"),
+    ("hot", "Breakout plans — add stocks or crypto"),
+    ("analysis", "Trend and price levels — add a ticker"),
+    ("setup", "Breakout shortlist — add stocks or crypto"),
+    ("morning", "Macro briefing and risk calendar"),
+    ("market", "ETF and VIX dashboard"),
+    ("stocks", "US stock watchlist"),
+    ("crypto", "BTC, ETH and SOL market snapshot"),
+    ("sentiment", "Crypto sentiment, funding and BTC dominance"),
+    ("newcoins", "New crypto catalogue entries"),
+    ("news", "Market headlines"),
+    ("radar", "DeFi yield radar"),
+    ("method", "DeFi filters and risks"),
+    ("help", "List commands and usage examples"),
+]
+
+
+def refresh_command_menu(chat_id):
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not bot_token:
+        return False
+    payload = {
+        "commands": [{"command": name, "description": desc} for name, desc in BOT_COMMANDS],
+        "scope": {"type": "chat", "chat_id": chat_id},
+    }
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{bot_token}/setMyCommands",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        return result.get("ok") is True and result.get("result") is True
+    except (OSError, ValueError):
+        return False
+
+
 class handler(BaseHTTPRequestHandler):
     def send_json(self, status, payload):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -639,9 +679,17 @@ class handler(BaseHTTPRequestHandler):
         words = text.split(maxsplit=1)
         command = words[0].split("@", 1)[0].lower()
         argument = words[1] if len(words) > 1 else ""
+        reply = response_text(command, argument)
+        if command in ("/start", "/menu"):
+            updated = refresh_command_menu(chat["id"])
+            if command == "/menu":
+                reply = "Command menu updated. Open the Telegram menu or type / to see the list." if updated else (
+                    "Could not refresh the Telegram menu. You can still type the commands directly."
+                )
+                reply += "\n\n" + HELP
         self.send_json(200, {
             "method": "sendMessage",
             "chat_id": chat["id"],
-            "text": f"{response_text(command, argument)}\n\n{DISCLAIMER}",
+            "text": f"{reply}\n\n{DISCLAIMER}",
             "link_preview_options": {"is_disabled": True},
         })
