@@ -20,24 +20,24 @@ from src.radar import fetch_yield_pools, filter_opportunities, format_usd, load_
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.json"
 HELP = (
-    "RealYield Radar · darmowy bot\n"
-    "/radar — do 5 pul z bieżących danych DefiLlama\n"
-    "/poranek — podsumowanie makro i wydarzeń\n"
-    "/analiza [ticker] — trend i strefy decyzyjne\n"
-    "/setup akcje | krypto — kandydaci do wybicia i strefy\n"
-    "/sentyment — Fear & Greed, funding i dominacja BTC\n"
-    "/rynek — indeksy, ETF-y i VIX\n"
-    "/akcje — lista obserwacyjna i filtr trendu\n"
-    "/news — nagłówki rynkowe\n"
-    "/krypto — BTC, ETH i SOL\n"
-    "/nowe — nowe wpisy w katalogu krypto\n"
-    "/metoda — kryteria selekcji i ryzyka\n"
-    "/help — lista poleceń"
+    "RealYield Radar · free market bot\n"
+    "/morning — macro dashboard and risk calendar\n"
+    "/analysis TICKER — trend, levels and scenarios\n"
+    "/setup stocks or /setup crypto — breakout watchlists\n"
+    "/sentiment — Fear & Greed, funding and BTC dominance\n"
+    "/market — US and global ETFs, plus the VIX\n"
+    "/stocks — US stock watchlist and trend filter\n"
+    "/news — market headlines\n"
+    "/crypto — BTC, ETH and SOL\n"
+    "/newcoins — new crypto catalogue entries\n"
+    "/radar — up to five DeFi pools\n"
+    "/method — DeFi filters and risks\n"
+    "/help — command list"
 )
 
 
 MARKET_GROUPS = {
-    "/rynek": {"SPY": "S&P 500", "QQQ": "Nasdaq-100", "VT": "Akcje globalne", "^VIX": "Zmienność VIX"},
+    "/rynek": {"SPY": "S&P 500", "QQQ": "Nasdaq-100", "VT": "Global stocks", "^VIX": "VIX volatility"},
     "/akcje": {"MSFT": "Microsoft", "NVDA": "Nvidia", "GOOGL": "Alphabet", "JPM": "JPMorgan", "XOM": "ExxonMobil"},
 }
 NEW_YORK = ZoneInfo("America/New_York")
@@ -67,31 +67,31 @@ def daily_prices(symbol):
 
 def market_report(command):
     group = MARKET_GROUPS[command]
-    title = "Rynek · ostatnie zamknięte sesje" if command == "/rynek" else "Akcje · lista obserwacyjna USA"
+    title = "Market · latest completed sessions" if command == "/rynek" else "Stocks · US watchlist"
     lines = [title, ""]
     with ThreadPoolExecutor(max_workers=len(group)) as executor:
         reports = list(executor.map(daily_prices, group))
     for (symbol, name), prices in zip(group.items(), reports):
         if prices is None:
-            lines.append(f"{symbol} · {name}: brak świeżych danych")
+            lines.append(f"{symbol} · {name}: no recent data")
             continue
         date, last = prices[-1]
         change = (last / prices[-2][1] - 1) * 100
         sma50 = sum(price for _, price in prices) / 50
         distance = (last / sma50 - 1) * 100
-        lines.append(f"{symbol} · {name}: {last:.2f} ({change:+.2f}% sesja, {date:%d.%m})")
+        lines.append(f"{symbol} · {name}: {last:.2f} ({change:+.2f}% session, {date:%d.%m})")
         if symbol != "^VIX":
-            signal = "poczekaj na poprawę trendu" if distance < 0 else (
-                "poczekaj na spokojniejsze wejście" if distance > 8 else "obserwuj, sprawdź wycenę i ryzyko"
+            signal = "wait for the trend to improve" if distance < 0 else (
+                "wait for a calmer entry" if distance > 8 else "watch and check valuation and risk"
             )
-            lines.append(f"  {distance:+.1f}% od średniej 50 sesji · {signal}")
+            lines.append(f"  {distance:+.1f}% from the 50-session average · {signal}")
     if not any(reports):
-        return "\n".join(lines + ["", "Brak podstaw do oceny rynku. Spróbuj ponownie później."])
+        return "\n".join(lines + ["", "Not enough data to assess the market. Try again later."])
     lines += [
         "",
-        "Filtr trendu: poniżej średniej 50 sesji → poczekaj; ponad 8% powyżej → nie goń wzrostu. "
-        "To obserwacja techniczna. Przed decyzją sprawdź wyniki, wycenę i kalendarz.",
-        "Źródło: https://finance.yahoo.com/markets/ · Kursy w USD, VIX w punktach.",
+        "Trend filter: below the 50-session average, wait. More than 8% above it, avoid chasing the rally. "
+        "Check earnings, valuation and upcoming events before acting on the technical signal.",
+        "Source: https://finance.yahoo.com/markets/ · Prices in USD, VIX in index points.",
     ]
     return "\n".join(lines)
 
@@ -113,22 +113,22 @@ def market_news(hours=72, limit=4):
             if len(headlines) == limit:
                 break
         if headlines:
-            return "Wiadomości rynkowe · MarketWatch (EN)\n\n" + "\n\n".join(headlines)
+            return "Market headlines · MarketWatch\n\n" + "\n\n".join(headlines)
     except (OSError, ET.ParseError, ValueError, TypeError, OverflowError):
         pass
-    return "Brak świeżych nagłówków MarketWatch. https://www.marketwatch.com/"
+    return "No fresh MarketWatch headlines. https://www.marketwatch.com/"
 
 
 def crypto_report(new_coins=False):
     if new_coins:
         source = "https://api.coinpaprika.com/v1/coins"
-        fallback = "Nie udało się pobrać nowych notowań. https://coinpaprika.com/"
+        fallback = "New listings are unavailable. https://coinpaprika.com/"
     else:
         source = (
             "https://api.coingecko.com/api/v3/coins/markets"
             "?vs_currency=usd&ids=bitcoin,ethereum,solana&price_change_percentage=24h,7d"
         )
-        fallback = "Dane CoinGecko są chwilowo niedostępne. https://www.coingecko.com/"
+        fallback = "CoinGecko data is temporarily unavailable. https://www.coingecko.com/"
     try:
         request = urllib.request.Request(source, headers={"Accept": "application/json"})
         with urllib.request.urlopen(request, timeout=7) as result:
@@ -138,21 +138,21 @@ def crypto_report(new_coins=False):
         if new_coins:
             candidates = [coin for coin in data if coin.get("is_active") and coin.get("is_new")]
             candidates.sort(key=lambda coin: coin.get("rank") or 10**9)
-            lines = ["Krypto · nowe pozycje w katalogu CoinPaprika", ""]
+            lines = ["Crypto · new CoinPaprika catalogue entries", ""]
             for coin in candidates[:6]:
                 lines.append(
                     f"• {coin['symbol'][:22]} · {coin['name'][:80]}\n"
                     f"https://coinpaprika.com/coin/{quote(coin['id'], safe='-')}/"
                 )
             if not candidates:
-                lines.append("Źródło obecnie nie oznacza żadnych aktywnych pozycji jako nowe.")
+                lines.append("The source currently flags no active entries as new.")
             lines += [
                 "",
-                "Oznaczenie źródła dotyczy katalogu, a data emisji może być inna.",
-                "Poczekaj, jeśli nie możesz zweryfikować kontraktu, płynności i harmonogramu odblokowania tokenów.",
+                "A new catalogue entry may have an earlier launch date.",
+                "Wait if you cannot verify the contract, liquidity or token unlock schedule.",
             ]
             return "\n".join(lines)
-        lines = ["Krypto · BTC, ETH i SOL · USD", ""]
+        lines = ["Crypto · BTC, ETH and SOL · USD", ""]
         now = datetime.now(timezone.utc)
         for coin in data:
             updated = datetime.fromisoformat(coin["last_updated"].replace("Z", "+00:00"))
@@ -163,24 +163,24 @@ def crypto_report(new_coins=False):
                 continue
             if not timedelta(0) <= now - updated <= timedelta(hours=2):
                 continue
-            signal = "poczekaj na mniejszą zmienność" if abs(change) >= 5 else "obserwuj trend i płynność"
+            signal = "wait for volatility to ease" if abs(change) >= 5 else "watch the trend and liquidity"
             lines.append(
-                f"• {coin['symbol'].upper()} · ${price:,.2f} · 24 h {change:+.1f}% · 7 dni {week:+.1f}%\n"
+                f"• {coin['symbol'].upper()} · ${price:,.2f} · 24 h {change:+.1f}% · 7 days {week:+.1f}%\n"
                 f"  {updated:%d.%m %H:%M} UTC · {signal}"
             )
         if len(lines) == 2:
             return fallback
         lines += [
             "",
-            "Próg obserwacyjny: ruch o co najmniej 5% w 24 h oznacza większą zmienność.",
-            "Źródło: https://www.coingecko.com/",
+            "Volatility flag: a move of at least 5% over 24 hours.",
+            "Source: https://www.coingecko.com/",
         ]
         return "\n".join(lines)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return fallback
 
 
-DISCLAIMER = "Analiza ma charakter edukacyjny i nie stanowi rekomendacji inwestycyjnej."
+DISCLAIMER = "This analysis is for educational purposes and does not constitute investment advice."
 WARSAW = ZoneInfo("Europe/Warsaw")
 CRYPTO = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD", "XRP": "XRP-USD",
           "BNB": "BNB-USD", "DOGE": "DOGE-USD", "ADA": "ADA-USD", "AVAX": "AVAX-USD"}
@@ -198,7 +198,7 @@ def public_data(url, decode=json.loads):
 def asset_analysis(raw_symbol):
     label = raw_symbol.upper().removeprefix("$")
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=-]{0,20}", label):
-        return "Użycie: /analiza NVDA, /analiza BTC lub /analiza XAUUSD=X."
+        return "Usage: /analysis NVDA, /analysis BTC or /analysis XAUUSD=X."
     symbol = CRYPTO.get(label, label)
     escaped = quote(symbol, safe="")
     source = f"https://finance.yahoo.com/quote/{escaped}/"
@@ -222,7 +222,7 @@ def asset_analysis(raw_symbol):
             if all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (close, low, high)):
                 bars.append((close, low, high, volume))
         if len(bars) < 201:
-            return f"{symbol}: kurs {price:.6g} {currency} ({observed.astimezone(WARSAW):%d.%m %H:%M} PL). Za krótka historia do pełnej analizy.\n{source}"
+            return f"{symbol}: price {price:.6g} {currency} ({observed.astimezone(WARSAW):%d.%m %H:%M} PL). Insufficient price history for a full analysis.\n{source}"
         closes = [row[0] for row in bars]
         sma50 = sum(closes[-50:]) / 50
         sma200 = sum(closes[-200:]) / 200
@@ -236,27 +236,27 @@ def asset_analysis(raw_symbol):
         support = min(row[1] for row in bars[-20:])
         resistance = max(row[2] for row in bars[-20:])
         volumes = [row[3] for row in bars[-20:] if isinstance(row[3], (int, float)) and row[3] > 0]
-        vol = f"{volumes[-1] / (sum(volumes[:-1]) / 19):.2f}× średniej poprzednich 19 sesji" if len(volumes) == 20 else "brak danych"
+        vol = f"{volumes[-1] / (sum(volumes[:-1]) / 19):.2f}× the previous 19-session average" if len(volumes) == 20 else "unavailable"
     except (KeyError, TypeError, IndexError, ValueError, OverflowError):
-        return f"Brak aktualnych danych dla {symbol}. Sprawdź symbol. Krypto spoza listy wpisuj np. w formacie LINK-USD.\n{source}"
+        return f"No recent data for {symbol}. Check the ticker. For other crypto assets, use a pair such as LINK-USD.\n{source}"
     number = lambda level: f"{level:.6g}"
     clock = observed.astimezone(WARSAW)
-    catalysts = ("sprawdź terminy odblokowań, płynność i komunikaty projektu" if symbol.endswith("-USD")
-                 else "sprawdź termin wyników, prognozy zarządu i kalendarz makro")
+    catalysts = ("check unlock dates, liquidity and project announcements" if symbol.endswith("-USD")
+                 else "check earnings dates, company guidance and the macro calendar")
     return (
         f"{symbol} · {currency}\n\n"
-        f"FAKTY · {clock:%d.%m %H:%M} PL\n"
-        f"Kurs {number(price)} · SMA50 {number(sma50)} · SMA200 {number(sma200)}\n"
-        f"RSI(14) {rsi:.1f} · wolumen ostatniej zamkniętej sesji {vol}.\n\n"
-        "INTERPRETACJA\n"
-        f"Trend: kurs {'powyżej' if price >= sma50 else 'poniżej'} SMA50 i "
-        f"{'powyżej' if price >= sma200 else 'poniżej'} SMA200.\n"
-        f"Potencjalne wejście: {number(support)}–{number(support*1.01)}, po potwierdzeniu obrony wsparcia.\n"
-        f"Potencjalna realizacja: {number(resistance*.99)}–{number(resistance)}, okolice oporu.\n"
-        f"Scenariusz bazowy ↑: obrona wsparcia i zamknięcie powyżej {number(resistance)} otwierają scenariusz kontynuacji.\n"
-        f"Negacja ↓: zamknięcie poniżej {number(support)} unieważnia tezę. "
-        "To poziom analityczny, a wykonanie zlecenia może nastąpić po innej cenie.\n"
-        f"Katalizatory i ryzyka: {catalysts}. Poziomy pochodzą z 20 zakończonych sesji.\n{source}"
+        f"FACTS · {clock:%d.%m %H:%M} PL\n"
+        f"Price {number(price)} · SMA50 {number(sma50)} · SMA200 {number(sma200)}\n"
+        f"RSI(14) {rsi:.1f} · latest completed session volume {vol}.\n\n"
+        "INTERPRETATION\n"
+        f"Trend: price {'above' if price >= sma50 else 'below'} SMA50 and "
+        f"{'above' if price >= sma200 else 'below'} SMA200.\n"
+        f"Potential entry: {number(support)}–{number(support*1.01)}, if support holds.\n"
+        f"Potential profit-taking: {number(resistance*.99)}–{number(resistance)}, near resistance.\n"
+        f"Bullish base case ↑: holding support and closing above {number(resistance)} would support continuation.\n"
+        f"Invalidation ↓: a close below {number(support)} invalidates the bullish case. "
+        "Order execution can differ from this analytical level.\n"
+        f"Catalysts and risks: {catalysts}. Levels use the last 20 completed sessions.\n{source}"
     )
 
 
@@ -270,7 +270,7 @@ def sentiment_report():
         fear, funding, global_data = executor.map(public_data, urls)
     now = datetime.now(timezone.utc)
     score = rate = None
-    facts = ["FAKTY"]
+    facts = ["FACTS"]
     try:
         item = fear["data"][0]
         date = datetime.fromtimestamp(int(item["timestamp"]), timezone.utc)
@@ -286,7 +286,7 @@ def sentiment_report():
         value = float(item["fundingRate"]) * 100
         if math.isfinite(value) and timedelta(0) <= now-date <= timedelta(hours=18):
             rate = value
-            facts.append(f"BTCUSDT funding Binance: {rate:+.4f}% za ostatni okres ({date:%d.%m %H:%M} UTC).")
+            facts.append(f"BTCUSDT funding Binance: {rate:+.4f}% for the latest funding period ({date:%d.%m %H:%M} UTC).")
     except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         pass
     try:
@@ -294,23 +294,23 @@ def sentiment_report():
         updated = datetime.fromtimestamp(row["updated_at"], timezone.utc)
         dominance = float(row["market_cap_percentage"]["btc"])
         if 0 <= dominance <= 100 and timedelta(0) <= now-updated <= timedelta(hours=6):
-            facts.append(f"Dominacja BTC: {dominance:.1f}% ({updated:%d.%m %H:%M} UTC, CoinGecko).")
+            facts.append(f"BTC dominance: {dominance:.1f}% ({updated:%d.%m %H:%M} UTC, CoinGecko).")
     except (KeyError, TypeError, ValueError, OverflowError):
         pass
     facts += [
-        f"Brak świeżych danych: {', '.join(k for k, v in [('Fear & Greed', score), ('funding', rate)] if v is None)}."
+        f"Missing fresh data: {', '.join(k for k, v in [('Fear & Greed', score), ('funding', rate)] if v is None)}."
     ] if score is None or rate is None else []
     if score is None and rate is None:
-        return "\n".join(facts + ["Za mało danych do oceny przegrzania."])
+        return "\n".join(facts + ["Insufficient data to assess overheating."])
     overheated = score is not None and rate is not None and score >= 75 and rate >= .03
-    interpretation = ("Oba wskaźniki wskazują na podwyższone ryzyko przegrzania." if overheated else
-                      "Bieżące wartości nie potwierdzają przegrzania według jednoczesnego progu 75/100 i +0,03%." if score is not None and rate is not None else
-                      "Dostępny jest tylko jeden z dwóch wskaźników potrzebnych do oceny przegrzania.")
+    interpretation = ("Both indicators point to elevated overheating risk." if overheated else
+                      "The readings do not jointly meet the overheating thresholds of 75/100 and +0.03%." if score is not None and rate is not None else
+                      "Only one overheating indicator is available.")
     return "\n".join(facts + [
-        "", "INTERPRETACJA", interpretation,
-        "Scenariusz bazowy ↑: odbicie podtrzymane przez popyt spot i stabilny funding.",
-        "Negacja ↓: utrata wsparcia BTC z rosnącą zmiennością. Użyj /analiza BTC, aby sprawdzić poziom.",
-        "Źródła: https://alternative.me/crypto/fear-and-greed-index/ · https://www.binance.com/en/futures/BTCUSDT · https://www.coingecko.com/",
+        "", "INTERPRETATION", interpretation,
+        "Bullish base case ↑: spot demand and steady funding support a rebound.",
+        "Invalidation ↓: BTC loses support as volatility rises. Use /analysis BTC to see the level.",
+        "Sources: https://alternative.me/crypto/fear-and-greed-index/ · https://www.binance.com/en/futures/BTCUSDT · https://www.coingecko.com/",
     ])
 
 
@@ -318,7 +318,7 @@ def bls_today():
     url = "https://www.bls.gov/schedule/news_release/bls.ics"
     calendar = public_data(url, decode=lambda raw: raw.decode("utf-8"))
     if not calendar:
-        return "Kalendarz BLS chwilowo niedostępny."
+        return "The BLS calendar is temporarily unavailable."
     today = datetime.now(WARSAW).date()
     releases = []
     for event in re.sub(r"\r?\n[ \t]", "", calendar).split("BEGIN:VEVENT")[1:]:
@@ -329,8 +329,8 @@ def bls_today():
             if local.date() == today:
                 releases.append((local, title[1][:95]))
     if not releases:
-        return "Dziś brak publikacji w odczytanym kalendarzu BLS."
-    return "Dziś według BLS\n" + "\n".join(f"• {local:%H:%M} PL — {title}" for local, title in sorted(releases)[:3])
+        return "No releases today in the retrieved BLS calendar."
+    return "Today's BLS releases\n" + "\n".join(f"• {local:%H:%M} PL — {title}" for local, title in sorted(releases)[:3])
 
 
 def morning_report():
@@ -342,7 +342,7 @@ def morning_report():
 
     def move(label, rows):
         if not rows:
-            return f"{label}: brak świeżego odczytu"
+            return f"{label}: no recent reading"
         day, last = rows[-1]
         return f"{label}: {last:.2f} ({last/rows[-2][1]-1:+.2%}, {day:%d.%m})"
 
@@ -353,29 +353,29 @@ def morning_report():
             previous, latest = days[-2:]
             dxy, btc = dict(dollar), dict(bitcoin)
             observed = (
-                f"Między {previous:%d.%m} a {latest:%d.%m} DXY {dxy[latest]/dxy[previous]-1:+.2%}, "
-                f"BTC {btc[latest]/btc[previous]-1:+.2%}. To współwystępowanie ruchów; godziny zamknięcia mogą się różnić.\n"
+                f"From {previous:%d.%m} to {latest:%d.%m} DXY {dxy[latest]/dxy[previous]-1:+.2%}, "
+                f"BTC {btc[latest]/btc[previous]-1:+.2%}. These moves occurred over the same dates. Closing times may differ.\n"
             )
     return (
-        "PULS MAKRO · FAKTY\n"
+        "MACRO PULSE · FACTS\n"
         f"{move('DXY', dollar)} · {move('SPY / S&P 500', stocks)}.\n"
         f"{observed}"
-        "\nINTERPRETACJA\n"
-        "Scenariusz bazowy ↑: słabszy dolar i utrzymanie wsparcia na akcjach sprzyjają sentymentowi.\n"
-        "Negacja ↓: umocnienie DXY razem z wybiciem dołem na SPY zwiększa ryzyko dla tech i krypto. "
-        "Same kursy nie ustalają przyczyny ruchu.\n"
-        "\nKLUCZOWE WYDARZENIA\n"
-        "Dostępne dane nie potwierdzają, które wydarzenia przesunęły kapitał w ostatnich 24 h. "
-        "Najnowsze nagłówki są dostępne pod /news.\n"
-        f"\nRADAR RYZYKA\n{calendar}\n"
-        "Kalendarze: https://www.bls.gov/schedule/ · https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm\n"
-        "Kursy: https://finance.yahoo.com/markets/"
+        "\nINTERPRETATION\n"
+        "Bullish base case ↑: a weaker dollar and equities holding support would help risk sentiment.\n"
+        "Invalidation ↓: a stronger dollar and a breakdown in SPY would raise downside risk for tech and crypto. "
+        "Price movements alone cannot establish cause.\n"
+        "\nKEY EVENTS\n"
+        "Available data does not establish which events drove capital flows in the last 24 hours. "
+        "Use /news for the latest headlines.\n"
+        f"\nRISK RADAR\n{calendar}\n"
+        "Calendars: https://www.bls.gov/schedule/ · https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm\n"
+        "Prices: https://finance.yahoo.com/markets/"
     )
 
 
 SETUP_UNIVERSES = {
-    "akcje": ("NVDA", "MSFT", "GOOGL", "AMZN", "META", "JPM", "XOM"),
-    "krypto": ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "LINK-USD", "AVAX-USD"),
+    "stocks": ("NVDA", "MSFT", "GOOGL", "AMZN", "META", "JPM", "XOM"),
+    "crypto": ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "LINK-USD", "AVAX-USD"),
 }
 
 
@@ -411,34 +411,43 @@ def scan_candidate(symbol):
 
 def setup_report(argument):
     kind = argument.strip().lower()
+    kind = {'akcje': 'stocks', 'krypto': 'crypto'}.get(kind, kind)
     if kind not in SETUP_UNIVERSES:
-        return "Użycie: /setup akcje albo /setup krypto."
+        return "Usage: /setup stocks or /setup crypto."
     with ThreadPoolExecutor(max_workers=7) as executor:
         scans = list(executor.map(scan_candidate, SETUP_UNIVERSES[kind]))
     available = [row for row in scans if row is not None]
     candidates = [row for row in available if row[7]]
     candidates.sort(key=lambda row: (row[6] >= 0 and row[5] >= 1.5, row[5], -abs(row[6])), reverse=True)
-    lines = [f"SKAN WYBICIA · {kind.upper()}",
-             f"FAKTY: poprawne dane dla {len(available)} z {len(scans)} obserwowanych symboli.",
-             "Filtr: kurs ≥ SMA50, w zasięgu od −4% do +3% od maksimum 20 wcześniejszych sesji, ryzyko modelowe 0,5–12%.", ""]
+    lines = [f"BREAKOUT SCAN · {kind.upper()}",
+             f"FACTS: usable data for {len(available)} of {len(scans)} watchlist symbols.",
+             "Filter: close ≥ SMA50, within −4% to +3% of the previous 20-session high, modelled risk 0.5–12%.", ""]
     if not candidates:
-        lines += ["INTERPRETACJA: poczekaj. Żaden dostępny symbol nie spełnia kompletu warunków."]
+        lines += ["INTERPRETATION: wait. None of the available symbols meet all the conditions."]
     for symbol, day, close, level, support, volume, distance, _, currency in candidates[:4]:
         target = level + 2 * (level-support)
         confirmed = distance >= 0 and volume >= 1.5
         lines += [
-            f"{symbol} · FAKTY ({day:%d.%m}): {close:.6g} {currency} · opór {level:.6g} · wolumen {volume:.2f}× średniej 20 sesji.",
-            "INTERPRETACJA: " + ("wybicie potwierdzone według filtra, obserwuj retest." if confirmed else "obserwuj, warunek wejścia jeszcze niepotwierdzony."),
-            f"Bazowy ↑: zamknięcie na/powyżej {level:.6g} przy wolumenie ≥1,5×, potem obrona poziomu. Modelowy cel 2R: {target:.6g} przy wejściu {level:.6g}.",
-            f"Negacja ↓: zamknięcie poniżej {support:.6g}. Jeśli kurs odjedzie ponad 3% od poziomu lub wolumen zgaśnie, poczekaj.",
-            f"Przed decyzją: sprawdź {'odblokowania i płynność' if kind == 'krypto' else 'termin wyników i wycenę'}. /analiza {symbol}",
+            f"{symbol} · FACTS ({day:%d.%m}): {close:.6g} {currency} · resistance {level:.6g} · volume {volume:.2f}× the 20-session average.",
+            "INTERPRETATION: " + ("breakout confirmed by the filter. Watch for a retest." if confirmed else "watch. Entry conditions are still unconfirmed."),
+            f"Bullish base case ↑: a close at or above {level:.6g} on ≥1.5× volume, followed by a successful retest. Modelled 2R target: {target:.6g} at a {level:.6g} entry.",
+            f"Invalidation ↓: a close below {support:.6g}. Wait if price moves more than 3% above the breakout level or volume fades.",
+            f"Before acting, check {'unlocks and liquidity' if kind == 'crypto' else 'earnings dates and valuation'}. /analysis {symbol}",
             "",
         ]
-    lines.append("Źródło: https://finance.yahoo.com/markets/ · Dane dzienne. Cel 2R zależy od faktycznej ceny wejścia.")
+    lines.append("Source: https://finance.yahoo.com/markets/ · Daily data. The 2R target depends on the actual entry price.")
     return "\n".join(lines)
 
 
+COMMAND_ALIASES = {
+    '/morning': '/poranek', '/analysis': '/analiza', '/sentiment': '/sentyment',
+    '/market': '/rynek', '/stocks': '/akcje', '/crypto': '/krypto',
+    '/newcoins': '/nowe', '/method': '/metoda',
+}
+
+
 def response_text(command, argument=''):
+    command = COMMAND_ALIASES.get(command, command)
     if command == '/setup':
         return setup_report(argument)
     if command == '/poranek':
@@ -456,12 +465,12 @@ def response_text(command, argument=''):
     if command == "/metoda":
         filters = load_config(CONFIG_PATH)["filters"]
         return (
-            f"Filtry: TVL od {format_usd(filters['min_tvl_usd'])}, "
+            f"Filters: TVL of at least {format_usd(filters['min_tvl_usd'])}, "
             f"APY {filters['min_apy_pct']}–{filters['max_apy_pct']}%, "
-            f"udział bazowego APY od {filters['min_base_share_ratio']:.0%}.\n"
-            "Ranking wykorzystuje dane dostawcy o TVL, rentowności i IL. "
-            "Monitoruj ryzyko kontraktu, utraty powiązania z walutą, "
-            "płynności i zmiany rentowności. APY jest zmienne."
+            f"minimum base share of APY {filters['min_base_share_ratio']:.0%}.\n"
+            "The ranking uses reported TVL, yield and impermanent-loss data. "
+            "Monitor smart-contract, depeg, "
+            "liquidity and yield risks. APY varies."
         )
     if command != "/radar":
         return HELP
@@ -469,18 +478,18 @@ def response_text(command, argument=''):
         filters = load_config(CONFIG_PATH)["filters"]
         pools = filter_opportunities(fetch_yield_pools(timeout=10), filters)
     except (OSError, ValueError, TypeError):
-        return "Dane DefiLlama są chwilowo niedostępne. Spróbuj ponownie później."
+        return "DefiLlama data is temporarily unavailable. Try again later."
     if not pools:
-        return "DefiLlama nie zwróciła pul spełniających obecne kryteria."
-    lines = ["RealYield Radar · dane DefiLlama", ""]
+        return "No DefiLlama pools currently match the filters."
+    lines = ["RealYield Radar · DefiLlama data", ""]
     for index, pool in enumerate(pools[:5], start=1):
         lines.append(
             f"{index}. {pool['project'][:100]} / {pool['chain'][:60]} "
             f"({pool['symbol'][:100]})\n"
-            f"APY {pool['apy_total']}% · bazowe {pool['apy_base']}% · "
+            f"APY {pool['apy_total']}% · base {pool['apy_base']}% · "
             f"TVL {format_usd(pool['tvl_usd'])}"
         )
-    return "\n".join(lines + ["", "APY jest zmienne. Źródło: https://defillama.com/yields"])
+    return "\n".join(lines + ["", "APY varies. Source: https://defillama.com/yields"])
 
 
 class handler(BaseHTTPRequestHandler):
