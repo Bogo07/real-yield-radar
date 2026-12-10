@@ -6,6 +6,7 @@ import os
 import urllib.request
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from urllib.error import HTTPError
 
 from src.radar import fetch_yield_pools, filter_opportunities, format_usd, load_config
 
@@ -65,26 +66,42 @@ class handler(BaseHTTPRequestHandler):
 
     def register_webhook(self, secret):
         bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-        host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
-        if not bot_token or not host:
-            self.send_json(503, {"registered": False})
+        if not bot_token:
+            self.send_json(503, {"registered": False, "reason": "token_missing"})
             return
-        payload = json.dumps({
-            "url": f"https://{host}/api/telegram",
-            "secret_token": secret,
-            "allowed_updates": ["message"],
-        }).encode("utf-8")
-        request = urllib.request.Request(
-            f"https://api.telegram.org/bot{bot_token}/setWebhook",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
+        webhook_url = "https://real-yield-radar.vercel.app/api/telegram"
         try:
-            with urllib.request.urlopen(request, timeout=12) as result:
-                registered = json.load(result).get("ok") is True
+            def telegram_api(method, data=None):
+                payload = json.dumps(data).encode("utf-8") if data is not None else None
+                request = urllib.request.Request(
+                    f"https://api.telegram.org/bot{bot_token}/{method}",
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(request, timeout=7) as result:
+                    return json.load(result)
+
+            account = telegram_api("getMe")
+            if account.get("result", {}).get("username", "").lower() != "realyieldradarglobalbot":
+                self.send_json(409, {"registered": False, "reason": "bot_username_mismatch"})
+                return
+            registration = telegram_api("setWebhook", {
+                "url": webhook_url,
+                "secret_token": secret,
+                "allowed_updates": ["message"],
+            })
+            current = telegram_api("getWebhookInfo").get("result", {})
+            registered = registration.get("ok") is True and current.get("url") == webhook_url
+        except HTTPError as error:
+            self.send_json(502, {"registered": False, "telegram_http_status": error.code})
+            return
         except (OSError, ValueError):
-            registered = False
-        self.send_json(200 if registered else 502, {"registered": registered})
+            self.send_json(502, {"registered": False, "reason": "telegram_connection_failed"})
+            return
+        self.send_json(200 if registered else 502, {
+            "registered": registered,
+            "pending_updates": current.get("pending_update_count"),
+        })
 
     def do_POST(self):
         expected = os.environ.get("TELEGRAM_WEBHOOK_SECRET")
