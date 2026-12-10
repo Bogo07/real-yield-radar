@@ -23,6 +23,7 @@ HELP = (
     "RealYield Radar · free market bot\n"
     "/morning — macro dashboard and risk calendar\n"
     "/analysis TICKER — trend, levels and scenarios\n"
+    "/decision TICKER — what to watch, when to wait and what changes the setup\n"
     "/setup stocks or /setup crypto — breakout watchlists\n"
     "/sentiment — Fear & Greed, funding and BTC dominance\n"
     "/market — US and global ETFs, plus the VIX\n"
@@ -195,7 +196,7 @@ def public_data(url, decode=json.loads):
         return None
 
 
-def asset_analysis(raw_symbol):
+def asset_analysis(raw_symbol, decision=False):
     label = raw_symbol.upper().removeprefix("$")
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=-]{0,20}", label):
         return "Usage: /analysis NVDA, /analysis BTC or /analysis XAUUSD=X."
@@ -243,6 +244,35 @@ def asset_analysis(raw_symbol):
     clock = observed.astimezone(WARSAW)
     catalysts = ("check unlock dates, liquidity and project announcements" if symbol.endswith("-USD")
                  else "check earnings dates, company guidance and the macro calendar")
+    if decision:
+        risk = price - support
+        reward = resistance - price
+        ratio = reward / risk if risk > 0 and reward > 0 else None
+        if price <= support:
+            verdict = "WAIT — price is at or below support. Look for a sustained recovery before reassessing."
+        elif price >= resistance:
+            verdict = "WAIT FOR A RETEST — price is at or above resistance. Look for a close above it and a retest that holds."
+        elif price < sma50:
+            verdict = "WAIT — price is below its 50-session average. Look for a trend recovery."
+        elif ratio is not None and ratio >= 2:
+            verdict = "WATCH — the distance to resistance is at least twice the distance to support. Look for confirmation before entering."
+        else:
+            verdict = "WAIT — the remaining upside to resistance is less than twice the distance to support."
+        ratio_note = (
+            f"At the quoted price: downside to support {risk / price:.1%}, upside to resistance "
+            f"{reward / price:.1%}, modelled reward/risk {ratio:.2f}×."
+            if ratio is not None else "The current quote is outside the support-to-resistance range, so no comparable ratio is shown."
+        )
+        return (
+            f"{symbol} · DECISION BRIEF\n\n"
+            f"FACTS · {clock:%d.%m %H:%M} Warsaw time\n"
+            f"Price {number(price)} {currency} · support {number(support)} · resistance {number(resistance)}\n"
+            f"SMA50 {number(sma50)} · SMA200 {number(sma200)} · RSI {rsi:.1f}.\n\n"
+            f"INTERPRETATION\n{verdict}\n{ratio_note}\n\n"
+            f"Bullish base case ↑: support holds and a close above {number(resistance)} is followed by a successful retest.\n"
+            f"Invalidation ↓: a close below {number(support)} invalidates this setup.\n"
+            f"Before acting: {catalysts}. The model excludes fees, slippage and gaps.\n{source}"
+        )
     return (
         f"{symbol} · {currency}\n\n"
         f"FACTS · {clock:%d.%m %H:%M} PL\n"
@@ -448,6 +478,20 @@ COMMAND_ALIASES = {
 
 def response_text(command, argument=''):
     command = COMMAND_ALIASES.get(command, command)
+    if command == '/start':
+        return (
+            "RealYield Radar · Market research for better-informed decisions\n\n"
+            "Before you enter a trade, see what the data says, what would confirm the setup, "
+            "and what would make you walk away. Each decision brief separates market facts "
+            "from interpretation and shows the upside and downside at the quoted price when both can be measured.\n\n"
+            "Try /decision NVDA for a stock or /decision BTC for crypto. "
+            "Use /setup stocks or /setup crypto to look for potential breakouts, or /morning for the wider market.\n\n"
+            "See all commands with /help."
+        )
+    if command == '/decision':
+        if not argument.strip():
+            return "Usage: /decision NVDA or /decision BTC."
+        return asset_analysis(argument.strip(), decision=True)
     if command == '/setup':
         return setup_report(argument)
     if command == '/poranek':
