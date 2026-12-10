@@ -313,28 +313,61 @@ def sentiment_report():
     ])
 
 
+def bls_today():
+    url = "https://www.bls.gov/schedule/news_release/bls.ics"
+    calendar = public_data(url, decode=lambda raw: raw.decode("utf-8"))
+    if not calendar:
+        return "Kalendarz BLS chwilowo niedostępny."
+    today = datetime.now(WARSAW).date()
+    releases = []
+    for event in re.sub(r"\r?\n[ \t]", "", calendar).split("BEGIN:VEVENT")[1:]:
+        stamp = re.search(r"^DTSTART;TZID=US-Eastern:(\d{8}T\d{6})", event, re.M)
+        title = re.search(r"^SUMMARY:([^\r\n]+)", event, re.M)
+        if stamp and title:
+            local = datetime.strptime(stamp[1], "%Y%m%dT%H%M%S").replace(tzinfo=NEW_YORK).astimezone(WARSAW)
+            if local.date() == today:
+                releases.append((local, title[1][:95]))
+    if not releases:
+        return "Dziś brak publikacji w odczytanym kalendarzu BLS."
+    return "Dziś według BLS\n" + "\n".join(f"• {local:%H:%M} PL — {title}" for local, title in sorted(releases)[:3])
+
+
 def morning_report():
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        dollar, stocks, headlines = executor.map(
-            lambda task: task(), (lambda: daily_prices("DX-Y.NYB"), lambda: daily_prices("SPY"), lambda: market_news(hours=24, limit=3))
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        dollar, stocks, bitcoin, calendar = executor.map(
+            lambda task: task(), (lambda: daily_prices("DX-Y.NYB"), lambda: daily_prices("SPY"),
+                                  lambda: daily_prices("BTC-USD"), bls_today)
         )
+
     def move(label, rows):
         if not rows:
             return f"{label}: brak świeżego odczytu"
         day, last = rows[-1]
         return f"{label}: {last:.2f} ({last/rows[-2][1]-1:+.2%}, {day:%d.%m})"
+
+    observed = ""
+    if dollar and bitcoin:
+        days = sorted(set(dict(dollar)) & set(dict(bitcoin)))
+        if len(days) >= 2:
+            previous, latest = days[-2:]
+            dxy, btc = dict(dollar), dict(bitcoin)
+            observed = (
+                f"Między {previous:%d.%m} a {latest:%d.%m} DXY {dxy[latest]/dxy[previous]-1:+.2%}, "
+                f"BTC {btc[latest]/btc[previous]-1:+.2%}. To współwystępowanie ruchów; godziny zamknięcia mogą się różnić.\n"
+            )
     return (
         "PULS MAKRO · FAKTY\n"
         f"{move('DXY', dollar)} · {move('SPY / S&P 500', stocks)}.\n"
+        f"{observed}"
         "\nINTERPRETACJA\n"
         "Scenariusz bazowy ↑: słabszy dolar i utrzymanie wsparcia na akcjach sprzyjają sentymentowi.\n"
         "Negacja ↓: umocnienie DXY razem z wybiciem dołem na SPY zwiększa ryzyko dla tech i krypto. "
-        "To scenariusze warunkowe. Same kursy nie ustalają przyczyny ruchu.\n"
-        "\nKLUCZOWE WYDARZENIA · nagłówki z 24 h do weryfikacji wpływu\n"
-        f"{headlines}\n"
-        "\nRADAR RYZYKA\n"
-        "Godziny danych i posiedzeń sprawdź w źródłach: https://www.bls.gov/schedule/ "
-        "· https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm\n"
+        "Same kursy nie ustalają przyczyny ruchu.\n"
+        "\nKLUCZOWE WYDARZENIA\n"
+        "Dostępne dane nie potwierdzają, które wydarzenia przesunęły kapitał w ostatnich 24 h. "
+        "Najnowsze nagłówki są dostępne pod /news.\n"
+        f"\nRADAR RYZYKA\n{calendar}\n"
+        "Kalendarze: https://www.bls.gov/schedule/ · https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm\n"
         "Kursy: https://finance.yahoo.com/markets/"
     )
 
