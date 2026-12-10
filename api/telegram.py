@@ -24,6 +24,7 @@ HELP = (
     "/radar — do 5 pul z bieżących danych DefiLlama\n"
     "/poranek — podsumowanie makro i wydarzeń\n"
     "/analiza [ticker] — trend i strefy decyzyjne\n"
+    "/setup akcje | krypto — kandydaci do wybicia i strefy\n"
     "/sentyment — Fear & Greed, funding i dominacja BTC\n"
     "/rynek — indeksy, ETF-y i VIX\n"
     "/akcje — lista obserwacyjna i filtr trendu\n"
@@ -372,7 +373,74 @@ def morning_report():
     )
 
 
+SETUP_UNIVERSES = {
+    "akcje": ("NVDA", "MSFT", "GOOGL", "AMZN", "META", "JPM", "XOM"),
+    "krypto": ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "LINK-USD", "AVAX-USD"),
+}
+
+
+def scan_candidate(symbol):
+    escaped = quote(symbol, safe="")
+    chart = public_data(f"https://query2.finance.yahoo.com/v8/finance/chart/{escaped}?range=3mo&interval=1d")
+    try:
+        result = chart["chart"]["result"][0]
+        meta = result["meta"]
+        zone = ZoneInfo(meta.get("exchangeTimezoneName") or "UTC")
+        now = datetime.now(zone)
+        quotes = result["indicators"]["quote"][0]
+        bars = []
+        for stamp, close, high, low, volume in zip(result["timestamp"], quotes["close"], quotes["high"], quotes["low"], quotes["volume"]):
+            date = datetime.fromtimestamp(stamp, zone).date()
+            if date < now.date() and all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (close, high, low, volume)):
+                bars.append((date, close, high, low, volume))
+        if len(bars) < 50 or (now.date() - bars[-1][0]).days > 5:
+            return None
+        day, close, _, _, volume = bars[-1]
+        previous = bars[-21:-1]
+        resistance = max(row[2] for row in previous)
+        support = min(row[3] for row in bars[-6:-1])
+        sma50 = sum(row[1] for row in bars[-50:]) / 50
+        volume_ratio = volume / (sum(row[4] for row in previous) / 20)
+        distance = close / resistance - 1
+        risk = (resistance-support) / resistance
+        eligible = close >= sma50 and -.04 <= distance <= .03 and .005 <= risk <= .12
+        return (symbol, day, close, resistance, support, volume_ratio, distance, eligible, meta["currency"])
+    except (KeyError, TypeError, IndexError, ValueError, OverflowError):
+        return None
+
+
+def setup_report(argument):
+    kind = argument.strip().lower()
+    if kind not in SETUP_UNIVERSES:
+        return "Użycie: /setup akcje albo /setup krypto."
+    with ThreadPoolExecutor(max_workers=7) as executor:
+        scans = list(executor.map(scan_candidate, SETUP_UNIVERSES[kind]))
+    available = [row for row in scans if row is not None]
+    candidates = [row for row in available if row[7]]
+    candidates.sort(key=lambda row: (row[6] >= 0 and row[5] >= 1.5, row[5], -abs(row[6])), reverse=True)
+    lines = [f"SKAN WYBICIA · {kind.upper()}",
+             f"FAKTY: poprawne dane dla {len(available)} z {len(scans)} obserwowanych symboli.",
+             "Filtr: kurs ≥ SMA50, w zasięgu od −4% do +3% od maksimum 20 wcześniejszych sesji, ryzyko modelowe 0,5–12%.", ""]
+    if not candidates:
+        lines += ["INTERPRETACJA: poczekaj. Żaden dostępny symbol nie spełnia kompletu warunków."]
+    for symbol, day, close, level, support, volume, distance, _, currency in candidates[:4]:
+        target = level + 2 * (level-support)
+        confirmed = distance >= 0 and volume >= 1.5
+        lines += [
+            f"{symbol} · FAKTY ({day:%d.%m}): {close:.6g} {currency} · opór {level:.6g} · wolumen {volume:.2f}× średniej 20 sesji.",
+            "INTERPRETACJA: " + ("wybicie potwierdzone według filtra, obserwuj retest." if confirmed else "obserwuj, warunek wejścia jeszcze niepotwierdzony."),
+            f"Bazowy ↑: zamknięcie na/powyżej {level:.6g} przy wolumenie ≥1,5×, potem obrona poziomu. Modelowy cel 2R: {target:.6g} przy wejściu {level:.6g}.",
+            f"Negacja ↓: zamknięcie poniżej {support:.6g}. Jeśli kurs odjedzie ponad 3% od poziomu lub wolumen zgaśnie, poczekaj.",
+            f"Przed decyzją: sprawdź {'odblokowania i płynność' if kind == 'krypto' else 'termin wyników i wycenę'}. /analiza {symbol}",
+            "",
+        ]
+    lines.append("Źródło: https://finance.yahoo.com/markets/ · Dane dzienne. Cel 2R zależy od faktycznej ceny wejścia.")
+    return "\n".join(lines)
+
+
 def response_text(command, argument=''):
+    if command == '/setup':
+        return setup_report(argument)
     if command == '/poranek':
         return morning_report()
     if command == '/analiza':
