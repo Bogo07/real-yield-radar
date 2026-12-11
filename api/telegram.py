@@ -12,6 +12,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import urllib.request
+from functools import lru_cache
 from html import escape
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -24,8 +25,8 @@ HELP = (
     "RealYield Radar · free market bot\n"
     "/morning — macro dashboard and risk calendar\n"
     "/analysis TICKER — trend, levels and scenarios\n"
-    "/decision — scan stocks and crypto for potential breakouts\n"
-    "/decision stocks, /decision crypto or /decision TICKER — scan one market or analyse a symbol\n"
+    "/decision — scan stocks, crypto and Forex for potential breakouts\n"
+    "/decision stocks, /decision crypto, /decision forex or /decision TICKER — scan one market or analyse a symbol\n"
     "/setup stocks or /setup crypto — breakout watchlists\n"
     "/hot stocks or /hot crypto — entry, exit and exposure checklist\n"
     "/sentiment — Fear & Greed, funding and BTC dominance\n"
@@ -201,9 +202,9 @@ def public_data(url, decode=json.loads):
 
 def asset_analysis(raw_symbol, decision=False):
     label = raw_symbol.upper().removeprefix("$")
-    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=-]{0,20}", label):
+    symbol = market_symbol(label)
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.^=-]{0,20}", symbol):
         return "Usage: /analysis NVDA, /analysis BTC or /analysis XAUUSD=X."
-    symbol = CRYPTO.get(label, label)
     escaped = quote(symbol, safe="")
     source = f"https://finance.yahoo.com/quote/{escaped}/"
     chart = public_data(f"https://query2.finance.yahoo.com/v8/finance/chart/{escaped}?range=1y&interval=1d")
@@ -245,8 +246,11 @@ def asset_analysis(raw_symbol, decision=False):
         return f"No recent data for {symbol}. Check the ticker. For other crypto assets, use a pair such as LINK-USD.\n{source}"
     number = lambda level: f"{level:.6g}"
     clock = observed.astimezone(WARSAW)
-    catalysts = ("check unlock dates, liquidity and project announcements" if symbol.endswith("-USD")
-                 else "check earnings dates, company guidance and the macro calendar")
+    catalysts = "check earnings dates, company guidance and the macro calendar"
+    if symbol in FOREX_LABELS:
+        catalysts = "check both central banks, inflation releases and employment data"
+    elif symbol.endswith("-USD"):
+        catalysts = "check unlock dates, liquidity and project announcements"
     if decision:
         risk = price - support
         reward = resistance - price
@@ -406,13 +410,36 @@ def morning_report():
     )
 
 
+FOREX_PAIRS = {
+    "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "USDJPY": "JPY=X",
+    "USDCHF": "CHF=X", "USDCAD": "CAD=X", "AUDUSD": "AUDUSD=X",
+    "NZDUSD": "NZDUSD=X", "EURJPY": "EURJPY=X",
+    "EURPLN": "EURPLN=X", "USDPLN": "PLN=X",
+}
+FOREX_LABELS = {symbol: f"{pair[:3]}/{pair[3:]}" for pair, symbol in FOREX_PAIRS.items()}
 SETUP_UNIVERSES = {
-    "stocks": ("NVDA", "MSFT", "GOOGL", "AMZN", "META", "JPM", "XOM"),
-    "crypto": ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "LINK-USD", "AVAX-USD"),
+    "stocks": (
+        "NVDA", "MSFT", "GOOGL", "AMZN", "META", "AAPL", "AVGO", "AMD", "ORCL", "CRM",
+        "ADBE", "NOW", "PLTR", "TSLA", "NFLX", "UBER", "JPM", "BAC", "GS", "MS",
+        "V", "MA", "AXP", "XOM", "CVX", "COP", "SLB", "CAT", "DE", "GE",
+        "HON", "RTX", "LMT", "UNP", "UPS", "WMT", "COST", "HD", "LOW", "MCD",
+        "KO", "PEP", "PG", "JNJ", "LLY", "UNH", "ABBV", "MRK", "NEE", "FCX",
+    ),
+    "crypto": (
+        "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "LINK-USD", "AVAX-USD",
+        "BNB-USD", "DOGE-USD", "TRX-USD", "TON-USD", "SUI-USD", "DOT-USD", "LTC-USD",
+        "BCH-USD", "XLM-USD", "HBAR-USD", "NEAR-USD", "UNI-USD", "AAVE-USD",
+    ),
+    "forex": tuple(FOREX_PAIRS.values()),
 }
 
 
-def scan_candidate(symbol):
+def market_symbol(label):
+    return FOREX_PAIRS.get(label.replace("/", ""), CRYPTO.get(label, label))
+
+@lru_cache(maxsize=256)
+def scan_candidate(symbol, refresh_window):
+    forex = symbol in FOREX_LABELS
     escaped = quote(symbol, safe="")
     chart = public_data(f"https://query2.finance.yahoo.com/v8/finance/chart/{escaped}?range=3mo&interval=1d")
     try:
@@ -422,9 +449,9 @@ def scan_candidate(symbol):
         now = datetime.now(zone)
         quotes = result["indicators"]["quote"][0]
         bars = []
-        for stamp, close, high, low, volume in zip(result["timestamp"], quotes["close"], quotes["high"], quotes["low"], quotes["volume"]):
+        for stamp, close, high, low, volume in zip(result["timestamp"], quotes["close"], quotes["high"], quotes["low"], quotes.get("volume") or [None] * len(result["timestamp"])):
             date = datetime.fromtimestamp(stamp, zone).date()
-            if date < now.date() and all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (close, high, low, volume)):
+            if date < now.date() and all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (close, high, low)):
                 bars.append((date, close, high, low, volume))
         if len(bars) < 50 or (now.date() - bars[-1][0]).days > 5:
             return None
@@ -433,42 +460,76 @@ def scan_candidate(symbol):
         resistance = max(row[2] for row in previous)
         support = min(row[3] for row in bars[-6:-1])
         sma50 = sum(row[1] for row in bars[-50:]) / 50
-        volume_ratio = volume / (sum(row[4] for row in previous) / 20)
+        volumes = [row[4] for row in bars[-21:]]
+        volume_ratio = None
+        if not forex and all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in volumes):
+            volume_ratio = volume / (sum(volumes[:-1]) / 20)
+        ranges = [
+            max(current[2] - current[3], abs(current[2] - prior[1]), abs(current[3] - prior[1]))
+            for prior, current in zip(bars[-15:-1], bars[-14:])
+        ]
+        atr_pct = sum(ranges) / (14 * close)
+        momentum = close / previous[0][1] - 1
         distance = close / resistance - 1
         risk = (resistance-support) / resistance
         eligible = close >= sma50 and -.04 <= distance <= .03 and .005 <= risk <= .12
-        return (symbol, day, close, resistance, support, volume_ratio, distance, eligible, meta["currency"])
+        if forex:
+            eligible = close >= sma50 and -atr_pct <= distance <= atr_pct
+        confirmed = distance > 0 and (forex or (volume_ratio or 0) >= 1.5)
+        return (symbol, day, close, resistance, support, volume_ratio, distance, eligible,
+                meta["currency"], atr_pct, momentum, confirmed)
     except (KeyError, TypeError, IndexError, ValueError, OverflowError):
         return None
 
 
+@lru_cache(maxsize=4)
+def ecb_forex_reference(refresh_window):
+    feed = public_data("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", decode=ET.fromstring)
+    if feed is None:
+        return None
+    day = feed.find(".//{*}Cube[@time]")
+    if day is None:
+        return None
+    rates = {row.get("currency"): row.get("rate") for row in day}
+    if not rates.get("USD") or not rates.get("PLN"):
+        return None
+    return (f"ECB reference ({day.get('time')}): EUR/USD {rates['USD']} · "
+            f"EUR/PLN {rates['PLN']}.")
+
 def setup_report(argument, exposure=False, candidate_limit=4):
     kind = argument.strip().lower()
     kind = {'akcje': 'stocks', 'krypto': 'crypto'}.get(kind, kind)
-    if kind not in SETUP_UNIVERSES:
+    if kind not in SETUP_UNIVERSES or (kind == "forex" and exposure):
         return "Usage: /hot stocks or /hot crypto." if exposure else "Usage: /setup stocks or /setup crypto."
-    with ThreadPoolExecutor(max_workers=7) as executor:
-        scans = list(executor.map(scan_candidate, SETUP_UNIVERSES[kind]))
+    with ThreadPoolExecutor(max_workers=18 if kind == "stocks" else 10) as executor:
+        refresh_window = int(datetime.now(timezone.utc).timestamp()) // 300
+        scans = list(executor.map(lambda symbol: scan_candidate(symbol, refresh_window), SETUP_UNIVERSES[kind]))
     available = [row for row in scans if row is not None]
     candidates = [row for row in available if row[7]]
-    candidates.sort(key=lambda row: (row[6] >= 0 and row[5] >= 1.5, row[5], -abs(row[6])), reverse=True)
+    candidates.sort(key=lambda row: (row[11], row[5] or 0, -abs(row[6])), reverse=True)
     lines = [f"BREAKOUT SCAN · {kind.upper()}",
              f"FACTS: usable data for {len(available)} of {len(scans)} watchlist symbols.",
-             "Filter: close ≥ SMA50, within −4% to +3% of the previous 20-session high, modelled risk 0.5–12%.", ""]
+             ("Filter: close ≥ SMA50 and within one ATR(14) of the previous 20-session high."
+              if kind == "forex" else
+              "Filter: close ≥ SMA50, within −4% to +3% of the previous 20-session high, modelled risk 0.5–12%."), ""]
     if not available:
         lines += ["Market data is currently unavailable for this watchlist. Try again later."]
     elif not candidates:
         lines += ["INTERPRETATION: wait. None of the available symbols meet all the conditions."]
-    for symbol, day, close, level, support, volume, distance, _, currency in candidates[:candidate_limit]:
+    for symbol, day, close, level, support, volume, distance, _, currency, atr, momentum, confirmed in candidates[:candidate_limit]:
         target = level + 2 * (level-support)
-        confirmed = distance >= 0 and volume >= 1.5
+        label = FOREX_LABELS.get(symbol, symbol)
+        volume_note = f" · volume {volume:.2f}× average" if volume is not None else ""
+        confirmation = "a daily close above resistance" if kind == "forex" else "a daily close above resistance on ≥1.5× volume"
+        event = {"stocks": "earnings and SEC filings", "crypto": "unlocks and liquidity", "forex": "central bank and inflation releases"}[kind]
         lines += [
-            f"{symbol} · FACTS ({day:%d.%m})",
-            f"Price {close:.6g} {currency} · resistance {level:.6g} · volume {volume:.2f}× the 20-session average.",
+            f"{label} · FACTS ({day:%d.%m})",
+            f"Close {close:.6g} {currency} · resistance {level:.6g} ({distance:+.2%}){volume_note}.\n"
+            f"20-session change {momentum:+.2%} · ATR(14) {atr:.2%} of price.",
             "🟢 Filter confirmed · watch for a retest." if confirmed else "🟡 Watch · breakout conditions still unconfirmed.",
-            f"Bullish base case ↑: a close at or above {level:.6g} on ≥1.5× volume, followed by a successful retest. Modelled 2R target: {target:.6g} at a {level:.6g} entry.",
-            f"Invalidation ↓: a close below {support:.6g}. Wait if price moves more than 3% above the breakout level or volume fades.",
-            f"Before acting, check {'unlocks and liquidity' if kind == 'crypto' else 'earnings dates and valuation'}. /analysis {symbol}",
+            f"Bullish base case ↑: {confirmation} at {level:.6g}, followed by a successful retest. Modelled 2R target: {target:.6g} at a {level:.6g} entry.",
+            f"Invalidation ↓: a close below {support:.6g}. Recalculate reward/risk after spread and fees.",
+            f"Calendar check: {event}. /analysis {symbol}",
             "",
         ]
     if exposure:
@@ -491,7 +552,16 @@ def setup_report(argument, exposure=False, candidate_limit=4):
                 "Margin: include interest, margin requirements and forced-sale risk. Skip margin if forced liquidation could happen before invalidation or costs erase the planned edge.",
                 "SEC: https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-29",
             ]
-    lines.append("Source: https://finance.yahoo.com/markets/ · Daily data. The 2R target depends on the actual entry price.")
+    lines.append("Prices: https://finance.yahoo.com/markets/ · Completed daily candles.")
+    if kind == "forex":
+        reference = ecb_forex_reference(refresh_window)
+        if reference:
+            lines.append(reference)
+        lines.append("Macro: https://fred.stlouisfed.org/ · EUR reference: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html")
+    elif kind == "stocks":
+        lines.append("Company filings: https://www.sec.gov/edgar/search/")
+    else:
+        lines.append("Market and liquidity cross-check: https://www.coingecko.com/")
     return "\n".join(lines)
 
 
@@ -510,7 +580,7 @@ def response_text(command, argument=''):
             "Before you enter a trade, see what the data says, what would confirm the setup, "
             "and what would make you walk away. Each decision brief separates market facts "
             "from interpretation and shows the upside and downside at the quoted price when both can be measured.\n\n"
-            "Use /decision for both breakout watchlists, /decision stocks or /decision crypto "
+            "Use /decision for all markets, or /decision stocks, /decision crypto or /decision forex "
             "for one market, or add a ticker for a decision brief. "
             "Use /hot stocks or /hot crypto to compare breakout plans and the risks of leverage, or /morning for the wider market.\n\n"
             "See all commands with /help."
@@ -518,13 +588,13 @@ def response_text(command, argument=''):
     if command == '/decision':
         selection = argument.strip()
         if not selection:
-            with ThreadPoolExecutor(max_workers=2) as executor:
+            with ThreadPoolExecutor(max_workers=3) as executor:
                 reports = executor.map(
                     lambda market: setup_report(market, candidate_limit=2),
                     SETUP_UNIVERSES,
                 )
                 return "\n\n".join(reports)
-        if selection.lower() in ("stocks", "crypto", "akcje", "krypto"):
+        if selection.lower() in (*SETUP_UNIVERSES, "akcje", "krypto"):
             return setup_report(selection)
         return asset_analysis(selection, decision=True)
     if command in ('/setup', '/hot'):
@@ -573,7 +643,7 @@ def response_text(command, argument=''):
 
 BOT_COMMANDS = [
     ("start", "Open RealYield Radar and refresh the menu"),
-    ("decision", "Breakout scan for stocks and crypto — or add a market or ticker"),
+    ("decision", "Breakout scan for stocks, crypto and Forex — or add a ticker"),
     ("hot", "Breakout plans — add stocks or crypto"),
     ("analysis", "Trend and price levels — add a ticker"),
     ("setup", "Breakout shortlist — add stocks or crypto"),
@@ -616,7 +686,7 @@ def format_telegram_reply(reply):
     for line in reply.split("\n"):
         safe_line = escape(line, quote=False)
         if line.startswith("BREAKOUT SCAN"):
-            icon = "📊" if line.endswith("STOCKS") else "🪙"
+            icon = {"STOCKS": "📊", "CRYPTO": "🪙", "FOREX": "💱"}[line.split()[-1]]
             safe_line = f"{icon} <b>{safe_line}</b>"
         elif " · FACTS (" in line or line.endswith(" · DECISION BRIEF"):
             safe_line = f"🔎 <b>{safe_line}</b>"
