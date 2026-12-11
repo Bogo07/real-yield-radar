@@ -23,7 +23,8 @@ HELP = (
     "RealYield Radar · free market bot\n"
     "/morning — macro dashboard and risk calendar\n"
     "/analysis TICKER — trend, levels and scenarios\n"
-    "/decision TICKER — what to watch, when to wait and what changes the setup\n"
+    "/decision — scan stocks and crypto for potential breakouts\n"
+    "/decision stocks, /decision crypto or /decision TICKER — scan one market or analyse a symbol\n"
     "/setup stocks or /setup crypto — breakout watchlists\n"
     "/hot stocks or /hot crypto — entry, exit and exposure checklist\n"
     "/sentiment — Fear & Greed, funding and BTC dominance\n"
@@ -440,7 +441,7 @@ def scan_candidate(symbol):
         return None
 
 
-def setup_report(argument, exposure=False):
+def setup_report(argument, exposure=False, candidate_limit=4):
     kind = argument.strip().lower()
     kind = {'akcje': 'stocks', 'krypto': 'crypto'}.get(kind, kind)
     if kind not in SETUP_UNIVERSES:
@@ -453,9 +454,11 @@ def setup_report(argument, exposure=False):
     lines = [f"BREAKOUT SCAN · {kind.upper()}",
              f"FACTS: usable data for {len(available)} of {len(scans)} watchlist symbols.",
              "Filter: close ≥ SMA50, within −4% to +3% of the previous 20-session high, modelled risk 0.5–12%.", ""]
-    if not candidates:
+    if not available:
+        lines += ["Market data is currently unavailable for this watchlist. Try again later."]
+    elif not candidates:
         lines += ["INTERPRETATION: wait. None of the available symbols meet all the conditions."]
-    for symbol, day, close, level, support, volume, distance, _, currency in candidates[:4]:
+    for symbol, day, close, level, support, volume, distance, _, currency in candidates[:candidate_limit]:
         target = level + 2 * (level-support)
         confirmed = distance >= 0 and volume >= 1.5
         lines += [
@@ -505,14 +508,23 @@ def response_text(command, argument=''):
             "Before you enter a trade, see what the data says, what would confirm the setup, "
             "and what would make you walk away. Each decision brief separates market facts "
             "from interpretation and shows the upside and downside at the quoted price when both can be measured.\n\n"
-            "Try /decision NVDA for a stock or /decision BTC for crypto. "
+            "Use /decision for both breakout watchlists, /decision stocks or /decision crypto "
+            "for one market, or add a ticker for a decision brief. "
             "Use /hot stocks or /hot crypto to compare breakout plans and the risks of leverage, or /morning for the wider market.\n\n"
             "See all commands with /help."
         )
     if command == '/decision':
-        if not argument.strip():
-            return "Usage: /decision NVDA or /decision BTC."
-        return asset_analysis(argument.strip(), decision=True)
+        selection = argument.strip()
+        if not selection:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                reports = executor.map(
+                    lambda market: setup_report(market, candidate_limit=2),
+                    SETUP_UNIVERSES,
+                )
+                return "\n\n".join(reports)
+        if selection.lower() in ("stocks", "crypto", "akcje", "krypto"):
+            return setup_report(selection)
+        return asset_analysis(selection, decision=True)
     if command in ('/setup', '/hot'):
         return setup_report(argument, exposure=command == '/hot')
     if command == '/poranek':
@@ -559,7 +571,7 @@ def response_text(command, argument=''):
 
 BOT_COMMANDS = [
     ("start", "Open RealYield Radar and refresh the menu"),
-    ("decision", "Decision brief — add a ticker, e.g. NVDA or BTC"),
+    ("decision", "Breakout scan for stocks and crypto — or add a market or ticker"),
     ("hot", "Breakout plans — add stocks or crypto"),
     ("analysis", "Trend and price levels — add a ticker"),
     ("setup", "Breakout shortlist — add stocks or crypto"),
