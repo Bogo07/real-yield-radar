@@ -12,6 +12,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import urllib.request
+from html import escape
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.error import HTTPError
@@ -462,8 +463,9 @@ def setup_report(argument, exposure=False, candidate_limit=4):
         target = level + 2 * (level-support)
         confirmed = distance >= 0 and volume >= 1.5
         lines += [
-            f"{symbol} · FACTS ({day:%d.%m}): {close:.6g} {currency} · resistance {level:.6g} · volume {volume:.2f}× the 20-session average.",
-            "INTERPRETATION: " + ("breakout confirmed by the filter. Watch for a retest." if confirmed else "watch. Entry conditions are still unconfirmed."),
+            f"{symbol} · FACTS ({day:%d.%m})",
+            f"Price {close:.6g} {currency} · resistance {level:.6g} · volume {volume:.2f}× the 20-session average.",
+            "🟢 Filter confirmed · watch for a retest." if confirmed else "🟡 Watch · breakout conditions still unconfirmed.",
             f"Bullish base case ↑: a close at or above {level:.6g} on ≥1.5× volume, followed by a successful retest. Modelled 2R target: {target:.6g} at a {level:.6g} entry.",
             f"Invalidation ↓: a close below {support:.6g}. Wait if price moves more than 3% above the breakout level or volume fades.",
             f"Before acting, check {'unlocks and liquidity' if kind == 'crypto' else 'earnings dates and valuation'}. /analysis {symbol}",
@@ -609,6 +611,34 @@ def refresh_command_menu(chat_id):
         return False
 
 
+def format_telegram_reply(reply):
+    formatted = []
+    for line in reply.split("\n"):
+        safe_line = escape(line, quote=False)
+        if line.startswith("BREAKOUT SCAN"):
+            icon = "📊" if line.endswith("STOCKS") else "🪙"
+            safe_line = f"{icon} <b>{safe_line}</b>"
+        elif " · FACTS (" in line or line.endswith(" · DECISION BRIEF"):
+            safe_line = f"🔎 <b>{safe_line}</b>"
+        elif line in ("INTERPRETATION", "EXECUTION CHECKLIST", "RISK RADAR", "KEY EVENTS"):
+            safe_line = f"<b>{safe_line}</b>"
+        elif line.startswith(("FACTS", "MACRO PULSE", "RealYield Radar ·")):
+            label, separator, detail = line.partition(":")
+            safe_line = f"<b>{escape(label, quote=False)}</b>{separator}{escape(detail, quote=False)}"
+        elif line.startswith(("🟢 ", "🟡 ", "WAIT ", "WAIT FOR A RETEST ", "WATCH ")):
+            icon = "🟡 " if not line.startswith(("🟢 ", "🟡 ")) else ""
+            safe_line = f"{icon}<b>{safe_line}</b>"
+        elif line.startswith(("Bullish base case ↑:", "Invalidation ↓:")):
+            label, detail = safe_line.split(":", 1)
+            icon = "🎯" if line.startswith("Bullish") else "🔴"
+            safe_line = f"{icon} <b>{label}:</b>{detail}"
+        elif line.startswith("/") and " — " in line:
+            commands, detail = safe_line.split(" — ", 1)
+            safe_line = f"<b>{commands}</b> — {detail}"
+        formatted.append(safe_line)
+    return "\n".join(formatted) + f"\n\n<i>{escape(DISCLAIMER)}</i>"
+
+
 class handler(BaseHTTPRequestHandler):
     def send_json(self, status, payload):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -702,6 +732,7 @@ class handler(BaseHTTPRequestHandler):
         self.send_json(200, {
             "method": "sendMessage",
             "chat_id": chat["id"],
-            "text": f"{reply}\n\n{DISCLAIMER}",
+            "text": format_telegram_reply(reply),
+            "parse_mode": "HTML",
             "link_preview_options": {"is_disabled": True},
         })
