@@ -84,7 +84,7 @@ def market_report(command):
         change = (last / prices[-2][1] - 1) * 100
         sma50 = sum(price for _, price in prices) / 50
         distance = (last / sma50 - 1) * 100
-        lines.append(f"{symbol} · {name}: {last:.2f} ({change:+.2f}% session, {date:%d.%m})")
+        lines.append(f"{symbol} · {name}: {last:.2f} ({change:+.2f}% session, {date:%d.%m.%Y})")
         if symbol != "^VIX":
             signal = "wait for the trend to improve" if distance < 0 else (
                 "wait for a calmer entry" if distance > 8 else "watch and check valuation and risk"
@@ -114,7 +114,7 @@ def market_news(hours=72, limit=4):
             link = (item.findtext("link") or "").strip()
             published = parsedate_to_datetime(item.findtext("pubDate") or "")
             if title and link.startswith("https://www.marketwatch.com/") and now - timedelta(hours=hours) <= published <= now:
-                headlines.append(f"• {title[:250]}\n{link[:450]}")
+                headlines.append(f"• {published.astimezone(WARSAW):%d.%m.%Y %H:%M %Z} · {title[:250]}\n{link[:450]}")
             if len(headlines) == limit:
                 break
         if headlines:
@@ -143,7 +143,7 @@ def crypto_report(new_coins=False):
         if new_coins:
             candidates = [coin for coin in data if coin.get("is_active") and coin.get("is_new")]
             candidates.sort(key=lambda coin: coin.get("rank") or 10**9)
-            lines = ["Crypto · new CoinPaprika catalogue entries", ""]
+            lines = ["Crypto · new CoinPaprika catalogue entries", "Source update time unknown.", ""]
             for coin in candidates[:6]:
                 lines.append(
                     f"• {coin['symbol'][:22]} · {coin['name'][:80]}\n"
@@ -171,7 +171,7 @@ def crypto_report(new_coins=False):
             signal = "wait for volatility to ease" if abs(change) >= 5 else "watch the trend and liquidity"
             lines.append(
                 f"• {coin['symbol'].upper()} · ${price:,.2f} · 24 h {change:+.1f}% · 7 days {week:+.1f}%\n"
-                f"  {updated:%d.%m %H:%M} UTC · {signal}"
+                f"  {updated:%d.%m.%Y %H:%M} UTC · {signal}"
             )
         if len(lines) == 2:
             return fallback
@@ -227,7 +227,7 @@ def asset_analysis(raw_symbol, decision=False):
             if all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (close, low, high)):
                 bars.append((close, low, high, volume))
         if len(bars) < 201:
-            return f"{symbol}: price {price:.6g} {currency} ({observed.astimezone(WARSAW):%d.%m %H:%M} PL). Insufficient price history for a full analysis.\n{source}"
+            return f"{symbol}: price {price:.6g} {currency} ({observed.astimezone(WARSAW):%d.%m.%Y %H:%M} PL). Insufficient price history for a full analysis.\n{source}"
         closes = [row[0] for row in bars]
         sma50 = sum(closes[-50:]) / 50
         sma200 = sum(closes[-200:]) / 200
@@ -272,7 +272,7 @@ def asset_analysis(raw_symbol, decision=False):
         )
         return (
             f"{symbol} · DECISION BRIEF\n\n"
-            f"FACTS · {clock:%d.%m %H:%M} Warsaw time\n"
+            f"FACTS · {clock:%d.%m.%Y %H:%M} Warsaw time\n"
             f"Price {number(price)} {currency} · support {number(support)} · resistance {number(resistance)}\n"
             f"SMA50 {number(sma50)} · SMA200 {number(sma200)} · RSI {rsi:.1f}.\n\n"
             f"INTERPRETATION\n{verdict}\n{ratio_note}\n\n"
@@ -282,7 +282,7 @@ def asset_analysis(raw_symbol, decision=False):
         )
     return (
         f"{symbol} · {currency}\n\n"
-        f"FACTS · {clock:%d.%m %H:%M} PL\n"
+        f"FACTS · {clock:%d.%m.%Y %H:%M} PL\n"
         f"Price {number(price)} · SMA50 {number(sma50)} · SMA200 {number(sma200)}\n"
         f"RSI(14) {rsi:.1f} · latest completed session volume {vol}.\n\n"
         "INTERPRETATION\n"
@@ -314,7 +314,7 @@ def sentiment_report():
         value = int(item["value"])
         if 0 <= value <= 100 and timedelta(0) <= now-date <= timedelta(days=2):
             score = value
-            facts.append(f"Fear & Greed: {score}/100 ({date:%d.%m}, Alternative.me).")
+            facts.append(f"Fear & Greed: {score}/100 ({date:%d.%m.%Y}, Alternative.me).")
     except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         pass
     try:
@@ -323,7 +323,7 @@ def sentiment_report():
         value = float(item["fundingRate"]) * 100
         if math.isfinite(value) and timedelta(0) <= now-date <= timedelta(hours=18):
             rate = value
-            facts.append(f"BTCUSDT funding Binance: {rate:+.4f}% for the latest funding period ({date:%d.%m %H:%M} UTC).")
+            facts.append(f"BTCUSDT funding Binance: {rate:+.4f}% for the latest funding period ({date:%d.%m.%Y %H:%M} UTC).")
     except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         pass
     try:
@@ -331,7 +331,7 @@ def sentiment_report():
         updated = datetime.fromtimestamp(row["updated_at"], timezone.utc)
         dominance = float(row["market_cap_percentage"]["btc"])
         if 0 <= dominance <= 100 and timedelta(0) <= now-updated <= timedelta(hours=6):
-            facts.append(f"BTC dominance: {dominance:.1f}% ({updated:%d.%m %H:%M} UTC, CoinGecko).")
+            facts.append(f"BTC dominance: {dominance:.1f}% ({updated:%d.%m.%Y %H:%M} UTC, CoinGecko).")
     except (KeyError, TypeError, ValueError, OverflowError):
         pass
     facts += [
@@ -381,7 +381,7 @@ def morning_report():
         if not rows:
             return f"{label}: no recent reading"
         day, last = rows[-1]
-        return f"{label}: {last:.2f} ({last/rows[-2][1]-1:+.2%}, {day:%d.%m})"
+        return f"{label}: {last:.2f} ({last/rows[-2][1]-1:+.2%}, {day:%d.%m.%Y})"
 
     observed = ""
     if dollar and bitcoin:
@@ -390,7 +390,7 @@ def morning_report():
             previous, latest = days[-2:]
             dxy, btc = dict(dollar), dict(bitcoin)
             observed = (
-                f"From {previous:%d.%m} to {latest:%d.%m} DXY {dxy[latest]/dxy[previous]-1:+.2%}, "
+                f"From {previous:%d.%m.%Y} to {latest:%d.%m.%Y} DXY {dxy[latest]/dxy[previous]-1:+.2%}, "
                 f"BTC {btc[latest]/btc[previous]-1:+.2%}. These moves occurred over the same dates. Closing times may differ.\n"
             )
     return (
@@ -512,6 +512,12 @@ def setup_report(argument, exposure=False, candidate_limit=4):
              ("Filter: close ≥ SMA50 and within one ATR(14) of the previous 20-session high."
               if kind == "forex" else
               "Filter: close ≥ SMA50, within −4% to +3% of the previous 20-session high, modelled risk 0.5–12%."), ""]
+    if available:
+        dates = sorted({row[1] for row in available})
+        period = dates[0].strftime("%d.%m.%Y")
+        if len(dates) > 1:
+            period += f" – {dates[-1]:%d.%m.%Y}"
+        lines.insert(2, f"Last completed candles: {period}")
     if not available:
         lines += ["Market data is currently unavailable for this watchlist. Try again later."]
     elif not candidates:
@@ -523,7 +529,7 @@ def setup_report(argument, exposure=False, candidate_limit=4):
         confirmation = "a daily close above resistance" if kind == "forex" else "a daily close above resistance on ≥1.5× volume"
         event = {"stocks": "earnings and SEC filings", "crypto": "unlocks and liquidity", "forex": "central bank and inflation releases"}[kind]
         lines += [
-            f"{label} · FACTS ({day:%d.%m})",
+            f"{label} · FACTS ({day:%d.%m.%Y})",
             f"Close {close:.6g} {currency} · resistance {level:.6g} ({distance:+.2%}){volume_note}.\n"
             f"20-session change {momentum:+.2%} · ATR(14) {atr:.2%} of price.",
             "🟢 Filter confirmed · watch for a retest." if confirmed else "🟡 Watch · breakout conditions still unconfirmed.",
@@ -630,7 +636,7 @@ def response_text(command, argument=''):
         return "DefiLlama data is temporarily unavailable. Try again later."
     if not pools:
         return "No DefiLlama pools currently match the filters."
-    lines = ["RealYield Radar · DefiLlama data", ""]
+    lines = ["RealYield Radar · DefiLlama data", "Source update time unknown. APY may have changed.", ""]
     for index, pool in enumerate(pools[:5], start=1):
         lines.append(
             f"{index}. {pool['project'][:100]} / {pool['chain'][:60]} "
@@ -682,7 +688,8 @@ def refresh_command_menu(chat_id):
 
 
 def format_telegram_reply(reply):
-    formatted = []
+    now = datetime.now(WARSAW)
+    formatted = [f"🕒 <b>Generated: {now:%a, %d.%m.%Y · %H:%M %Z}</b> (Warsaw)", ""]
     for line in reply.split("\n"):
         safe_line = escape(line, quote=False)
         if line.startswith("BREAKOUT SCAN"):
@@ -706,7 +713,13 @@ def format_telegram_reply(reply):
             commands, detail = safe_line.split(" — ", 1)
             safe_line = f"<b>{commands}</b> — {detail}"
         formatted.append(safe_line)
-    return "\n".join(formatted) + f"\n\n<i>{escape(DISCLAIMER)}</i>"
+    footer = f"\n\n<i>{escape(DISCLAIMER)}</i>"
+    if len("\n".join(formatted) + footer) > 4000:
+        note = "\n\nReport shortened. Request one market for details."
+        while len(formatted) > 2 and len("\n".join(formatted) + note + footer) > 4000:
+            formatted.pop()
+        footer = note + footer
+    return "\n".join(formatted) + footer
 
 
 class handler(BaseHTTPRequestHandler):
