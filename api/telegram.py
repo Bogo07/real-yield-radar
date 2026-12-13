@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.error import HTTPError
 
+from src import bot_stats
 from src.radar import fetch_yield_pools, filter_opportunities, format_usd, load_config
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.json"
@@ -37,7 +38,7 @@ HELP = (
     "/newcoins — new crypto catalogue entries\n"
     "/radar — up to five DeFi pools\n"
     "/method — DeFi filters and risks\n"
-    "/help — command list"
+    "/help — command list\n/privacy — usage statistics"
 )
 
 
@@ -804,7 +805,30 @@ class handler(BaseHTTPRequestHandler):
         words = text.split(maxsplit=1)
         command = words[0].split("@", 1)[0].lower()
         argument = words[1] if len(words) > 1 else ""
+        sender = message.get("from") or {}
+        uid = chat["id"]
+        if not isinstance(sender, dict) or sender.get("id") != uid or sender.get("is_bot") or uid <= 0:
+            self.send_json(200, {})
+            return
+        if command == "/stats":
+            reply = bot_stats.admin_report(uid)
+            self.send_json(200, {"method": "sendMessage", "chat_id": uid, "text": reply,
+                                 "protect_content": True})
+            return
+        if command == "/privacy":
+            self.send_json(200, {"method": "sendMessage", "chat_id": uid, "text": bot_stats.PRIVACY})
+            return
+        canonical = COMMAND_ALIASES.get(command, command)
+        allowed = {COMMAND_ALIASES.get("/" + key, "/" + key): key for key, _ in BOT_COMMANDS}
+        allowed["/menu"] = "menu"
+        if canonical in allowed and not bot_stats.is_admin(uid):
+            try:
+                bot_stats.record(uid, allowed[canonical], update.get("update_id"), message.get("date"))
+            except Exception as exc:
+                print("stats write failed", type(exc).__name__, getattr(exc, "code", ""))
         reply = response_text(command, argument)
+        if command in ("/start", "/help"):
+            reply += "\n\n" + ("/stats — administrator" if bot_stats.is_admin(uid) else bot_stats.PRIVACY)
         if command in ("/start", "/menu"):
             updated = refresh_command_menu(chat["id"])
             if command == "/menu":
